@@ -17,11 +17,11 @@ jobs:
         run: |
           set -euo pipefail
           base="https://github.com/anomalyco/blood/releases/download/v0.0.26"
-          curl -fsSL -o blood.tar.gz "$base/blood-0.0.26-linux-x86_64.tar.gz"
+          curl -fsSL -o blood-0.0.26-linux-x86_64.tar.gz "$base/blood-0.0.26-linux-x86_64.tar.gz"
           curl -fsSL -o SHA256SUMS.txt "$base/SHA256SUMS.txt"
           grep ' blood-0.0.26-linux-x86_64.tar.gz$' SHA256SUMS.txt | sha256sum -c -
           mkdir -p "$HOME/.blood-dist"
-          tar -xzf blood.tar.gz -C "$HOME/.blood-dist"
+          tar -xzf blood-0.0.26-linux-x86_64.tar.gz -C "$HOME/.blood-dist"
           echo "$HOME/.blood-dist" >> "$GITHUB_PATH"
 
       - name: Version
