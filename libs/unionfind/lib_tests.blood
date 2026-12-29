@@ -1,0 +1,83 @@
+namespace unionfind
+
+test "fresh sets are separate" {
+    let s = Sets.new(5)
+    assert s.len() == 5
+    assert s.set_count() == 5
+    for i in 0..5 {
+        assert s.find(i) == i
+        assert s.set_size(i) == 1
+    }
+    assert !s.connected(0, 1)
+}
+
+test "union joins and counts" {
+    let s = Sets.new(6)
+    assert s.union(0, 1)
+    assert s.union(1, 2)
+    assert !s.union(0, 2)
+    assert s.connected(0, 2)
+    assert !s.connected(0, 3)
+    assert s.set_count() == 4
+    assert s.set_size(2) == 3
+    assert s.union(4, 5)
+    assert s.union(3, 5)
+    assert s.set_count() == 2
+    let m = s.members(5)
+    assert m.len() == 3 && m[0] == 3 && m[1] == 4 && m[2] == 5
+    assert s.union(2, 3)
+    assert s.set_count() == 1
+    assert s.members(0).len() == 6
+}
+
+test "empty and single" {
+    let e = Sets.new(0)
+    assert e.len() == 0 && e.set_count() == 0
+    let one = Sets.new(1)
+    assert !one.union(0, 0)
+    assert one.set_count() == 1
+}
+
+test "matches a naive model on random unions" {
+    let n: u64 = 60
+    let s = Sets.new(n)
+    // Naive model: label[i] is the group of i.
+    let label: Vec<u64> = []
+    for i in 0..n { label.push(i) }
+    let r = std.rand.seeded(3)
+    let groups = n
+    for _ in 0..400 {
+        let a = r.below(n)
+        let b = r.below(n)
+        let merged = s.union(a, b)
+        let la = label[a]
+        let lb = label[b]
+        assert merged == (la != lb)
+        if la != lb {
+            for i in 0..n {
+                if label[i] == lb { label[i] = la }
+            }
+            groups -= 1
+        }
+        assert s.set_count() == groups
+    }
+    for i in 0..n {
+        for j in 0..n {
+            assert s.connected(i, j) == (label[i] == label[j])
+        }
+        let size: u64 = 0
+        for j in 0..n {
+            if label[j] == label[i] { size += 1 }
+        }
+        assert s.set_size(i) == size
+    }
+}
+
+test "long chain stays correct" {
+    let n: u64 = 5000
+    let s = Sets.new(n)
+    for i in 1..n { let _ = s.union(i - 1, i) }
+    assert s.set_count() == 1
+    assert s.set_size(2500) == n
+    assert s.connected(0, n - 1)
+}

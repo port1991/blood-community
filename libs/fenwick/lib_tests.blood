@@ -1,0 +1,54 @@
+namespace fenwick
+
+test "empty and zeros" {
+    let t = Tree.new(0)
+    assert t.len() == 0
+    assert t.prefix(0) == 0
+    let z = Tree.new(5)
+    assert z.total() == 0
+    assert z.get(3) == 0
+}
+
+test "updates and sums" {
+    let t = Tree.from_values([1, 2, 3, 4, 5])
+    assert t.len() == 5
+    assert t.total() == 15
+    assert t.prefix(3) == 6
+    assert t.range_sum(1, 4) == 9
+    assert t.get(2) == 3
+    t.add(2, 7)
+    assert t.get(2) == 10
+    assert t.total() == 22
+    t.set(0, -5)
+    assert t.get(0) == -5
+    assert t.prefix(1) == -5
+    assert t.range_sum(0, 2) == -3
+    assert t.range_sum(2, 2) == 0
+}
+
+test "matches a plain array under random updates" {
+    let n: u64 = 97
+    let t = Tree.new(n)
+    let a: Vec<i64> = Vec.filled(n, 0)
+    let r = std.rand.seeded(4)
+    for _ in 0..600 {
+        let i = r.below(n)
+        let v = r.range_i64(-50, 50)
+        if r.below(2) == 0 {
+            t.add(i, v)
+            a[i] += v
+        } else {
+            t.set(i, v)
+            a[i] = v
+        }
+        let from = r.below(n + 1)
+        let to = from + r.below(n + 1 - from)
+        let want: i64 = 0
+        for k in from..to { want += a[k] }
+        assert t.range_sum(from, to) == want
+        assert t.get(i) == a[i]
+    }
+    let total: i64 = 0
+    for x in a { total += x }
+    assert t.total() == total
+}

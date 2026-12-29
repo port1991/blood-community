@@ -1,0 +1,74 @@
+namespace base62
+
+priv fn fails_decode_u64(s: str) -> bool {
+    let ok = try { let _ = decode_u64(s)?; true } catch { _ => false }
+    !ok
+}
+
+test "u64 known values" {
+    assert encode_u64(0) == "0"
+    assert encode_u64(1) == "1"
+    assert encode_u64(61) == "z"
+    assert encode_u64(62) == "10"
+    assert encode_u64(3843) == "zz"
+    assert encode_u64(123456789) == "8M0kX"
+    assert encode_u64(std.u64.MAX) == "LygHa16AHYF"
+}
+
+test "u64 round trip" {
+    let samples: Vec<u64> = [0, 1, 2, 61, 62, 63, 999, 1000003, 4294967295, 4294967296, std.u64.MAX - 1, std.u64.MAX]
+    for n in samples {
+        assert decode_u64(encode_u64(n))? == n
+    }
+    let r = std.rand.seeded(7)
+    for _ in 0..500 {
+        let n = r.next()
+        assert decode_u64(encode_u64(n))? == n
+    }
+}
+
+test "u64 decode errors" {
+    assert fails_decode_u64("")
+    assert fails_decode_u64("abc-")
+    assert fails_decode_u64("é")
+    assert fails_decode_u64("LygHa16AHYG")
+    assert decode_u64("LygHa16AHYF")? == std.u64.MAX
+    let bad = try { let _ = decode_u64("a+b")?; 0 } catch { Error.BadChar { at } => at, _ => 99 }
+    assert bad == 1
+}
+
+test "bytes known values" {
+    assert encode_bytes(std.bytes.of_str("")) == ""
+    assert encode_bytes([0]) == "0"
+    assert encode_bytes([0, 0]) == "00"
+    assert encode_bytes(std.bytes.of_str("hello world")) == "AAwf93rvy4aWQVw"
+    assert encode_bytes(std.bytes.of_str("\x00hello")) == "07tQLFHz"
+    assert encode_bytes(std.bytes.of_str("Blood libraries")) == "UM39Rh5vKN8dDGmoM8xP"
+}
+
+test "bytes round trip" {
+    let all: Vec<u8> = []
+    for i in 0..256 { all.push(i.to_u8()) }
+    let back = decode_bytes(encode_bytes(all))?
+    assert back.len() == 256
+    for i in 0..256 { assert back[i] == i.to_u8() }
+    let r = std.rand.seeded(11)
+    for len in 0..40 {
+        let data: Vec<u8> = []
+        for _ in 0..len {
+            let b = (r.next() % 256).to_u8()
+            data.push(if len % 3 == 0 { 0 } else { b })
+        }
+        if len % 4 == 0 && len > 0 { data[0] = 0 }
+        let back2 = decode_bytes(encode_bytes(data))?
+        assert back2.len() == data.len()
+        for i in 0..data.len() { assert back2[i] == data[i] }
+    }
+    let lead = decode_bytes("007tQLFHz")?
+    assert lead.len() == 7 && lead[0] == 0 && lead[1] == 0
+}
+
+test "bytes decode errors" {
+    let bad = try { let _ = decode_bytes("ab/c")?; 0 } catch { Error.BadChar { at } => at, _ => 99 }
+    assert bad == 2
+}

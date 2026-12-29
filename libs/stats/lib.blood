@@ -1,0 +1,150 @@
+/// stats: descriptive statistics for lists of f64 numbers.
+/// Sum, mean, median, mode, variance, standard deviation, percentiles, quartiles
+/// and covariance/correlation. Variance and standard deviation come in two forms:
+/// population (divide by n) and sample (divide by n - 1).
+namespace stats
+
+@derive(Copy, Eq)
+pub enum Error {
+    /// The list was empty.
+    Empty
+    /// Sample variance needs at least two values.
+    TooFew
+    /// A percentile must be between 0 and 100.
+    BadPercentile
+    /// The two lists have different lengths.
+    LengthMismatch
+}
+
+/// Sum of the values. Empty sums to 0.
+pub fn sum(xs: [f64]) -> f64 {
+    let s: f64 = 0.0
+    for x in xs { s += x }
+    s
+}
+
+/// Arithmetic mean.
+pub fn mean(xs: [f64]) -> f64 fails { Error } {
+    if xs.is_empty() { fail Error.Empty }
+    sum(xs) / xs.len().to_f64()
+}
+
+priv fn sorted(xs: [f64]) -> Vec<f64> {
+    let v: Vec<f64> = []
+    for x in xs { v.push(x) }
+    v.sort()
+    v
+}
+
+/// Smallest value.
+pub fn min(xs: [f64]) -> f64 fails { Error } {
+    if xs.is_empty() { fail Error.Empty }
+    let m = xs[0]
+    for x in xs {
+        if x < m { m = x }
+    }
+    m
+}
+
+/// Largest value.
+pub fn max(xs: [f64]) -> f64 fails { Error } {
+    if xs.is_empty() { fail Error.Empty }
+    let m = xs[0]
+    for x in xs {
+        if x > m { m = x }
+    }
+    m
+}
+
+/// Middle value of the sorted list; the average of the two middle values when the count is even.
+pub fn median(xs: [f64]) -> f64 fails { Error } {
+    if xs.is_empty() { fail Error.Empty }
+    let v = sorted(xs)
+    let n = v.len()
+    if n % 2 == 1 { v[n / 2] } else { (v[n / 2 - 1] + v[n / 2]) / 2.0 }
+}
+
+/// Percentile from 0 to 100, using linear interpolation between closest ranks
+/// (the same definition as NumPy's default).
+pub fn percentile(xs: [f64], p: f64) -> f64 fails { Error } {
+    if xs.is_empty() { fail Error.Empty }
+    if !(p >= 0.0 && p <= 100.0) { fail Error.BadPercentile }
+    let v = sorted(xs)
+    let rank = p / 100.0 * (v.len() - 1).to_f64()
+    let lo = rank.floor().to_u64()
+    let hi = rank.ceil().to_u64()
+    if lo == hi { return v[lo] }
+    let frac = rank - lo.to_f64()
+    v[lo] + (v[hi] - v[lo]) * frac
+}
+
+/// The three quartiles: 25th, 50th and 75th percentiles.
+pub fn quartiles(xs: [f64]) -> (f64, f64, f64) fails { Error } {
+    (percentile(xs, 25.0)?, percentile(xs, 50.0)?, percentile(xs, 75.0)?)
+}
+
+/// Population variance: average of squared differences from the mean.
+pub fn variance_population(xs: [f64]) -> f64 fails { Error } {
+    let m = mean(xs)?
+    let s: f64 = 0.0
+    for x in xs { s += (x - m) * (x - m) }
+    s / xs.len().to_f64()
+}
+
+/// Sample variance: squared differences divided by n - 1.
+pub fn variance_sample(xs: [f64]) -> f64 fails { Error } {
+    if xs.len() < 2 { fail Error.TooFew }
+    let m = mean(xs)?
+    let s: f64 = 0.0
+    for x in xs { s += (x - m) * (x - m) }
+    s / (xs.len() - 1).to_f64()
+}
+
+/// Population standard deviation.
+pub fn stddev_population(xs: [f64]) -> f64 fails { Error } {
+    std.f64.sqrt(variance_population(xs)?)
+}
+
+/// Sample standard deviation.
+pub fn stddev_sample(xs: [f64]) -> f64 fails { Error } {
+    std.f64.sqrt(variance_sample(xs)?)
+}
+
+/// The most frequent value. If several tie, the smallest one.
+pub fn mode(xs: [f64]) -> f64 fails { Error } {
+    if xs.is_empty() { fail Error.Empty }
+    let v = sorted(xs)
+    let best = v[0]
+    let best_count: u64 = 0
+    let i: u64 = 0
+    while i < v.len() {
+        let j = i
+        while j < v.len() && v[j] == v[i] { j += 1 }
+        if j - i > best_count {
+            best_count = j - i
+            best = v[i]
+        }
+        i = j
+    }
+    best
+}
+
+/// Sample covariance of two equally long lists.
+pub fn covariance(xs: [f64], ys: [f64]) -> f64 fails { Error } {
+    if xs.len() != ys.len() { fail Error.LengthMismatch }
+    if xs.len() < 2 { fail Error.TooFew }
+    let mx = mean(xs)?
+    let my = mean(ys)?
+    let s: f64 = 0.0
+    for i in 0..xs.len() { s += (xs[i] - mx) * (ys[i] - my) }
+    s / (xs.len() - 1).to_f64()
+}
+
+/// Pearson correlation, from -1 to 1.
+pub fn correlation(xs: [f64], ys: [f64]) -> f64 fails { Error } {
+    let c = covariance(xs, ys)?
+    let sx = stddev_sample(xs)?
+    let sy = stddev_sample(ys)?
+    if sx == 0.0 || sy == 0.0 { fail Error.TooFew }
+    c / (sx * sy)
+}

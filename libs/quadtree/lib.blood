@@ -1,0 +1,181 @@
+/// quadtree: a point quadtree for 2D space.
+/// Stores points with a u64 id and answers "which points are inside this rectangle?"
+/// and "which points are within this distance of here?" without scanning everything.
+/// Useful for games, maps, collision broad-phase and nearest-neighbour lookups.
+namespace quadtree
+
+/// An axis-aligned rectangle: x from `x` to `x + w`, y from `y` to `y + h`.
+/// For insertion and `contains`, the left and top edges are inside and the right and
+/// bottom edges are outside. `query_rect` includes all four edges.
+@derive(Copy, Eq)
+pub struct Rect {
+    pub x: f64
+    pub y: f64
+    pub w: f64
+    pub h: f64
+}
+
+/// A stored point.
+@derive(Copy, Eq)
+pub struct Point {
+    pub x: f64
+    pub y: f64
+    pub id: u64
+}
+
+priv struct Node {
+    bounds: Rect
+    points: Vec<Point>
+    children: Vec<u64>
+    depth: u64
+}
+
+/// A quadtree covering one rectangle.
+pub struct Tree {
+    priv nodes: Vec<Node>
+    priv capacity: u64
+    priv max_depth: u64
+    priv count: u64
+}
+
+/// True when the rectangle contains the point (right and bottom edges excluded).
+pub fn Rect.contains(r: Rect, x: f64, y: f64) -> bool {
+    x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h
+}
+
+/// True when two rectangles overlap.
+pub fn Rect.intersects(a: Rect, b: Rect) -> bool {
+    a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+}
+
+/// Make an empty tree covering `bounds`. A node splits once it holds more than
+/// `capacity` points, unless it is already `max_depth` levels deep.
+/// `capacity` is at least 1 and `max_depth` at least 1.
+pub fn Tree.new(bounds: Rect, capacity: u64, max_depth: u64) -> Tree {
+    let nodes: Vec<Node> = []
+    let empty: Vec<Point> = []
+    let kids: Vec<u64> = []
+    nodes.push(Node { bounds, points: empty, children: kids, depth: 0 })
+    Tree { nodes, capacity: std.num.max(capacity, 1), max_depth: std.num.max(max_depth, 1), count: 0 }
+}
+
+/// How many points are stored.
+pub fn Tree.len(t: Tree) -> u64 { t.count }
+
+priv fn Tree.split(mut t: Tree, idx: u64) {
+    let b = t.nodes[idx].bounds
+    let hw = b.w / 2.0
+    let hh = b.h / 2.0
+    let d = t.nodes[idx].depth + 1
+    let quads: Vec<Rect> = [
+        Rect { x: b.x, y: b.y, w: hw, h: hh },
+        Rect { x: b.x + hw, y: b.y, w: hw, h: hh },
+        Rect { x: b.x, y: b.y + hh, w: hw, h: hh },
+        Rect { x: b.x + hw, y: b.y + hh, w: hw, h: hh },
+    ]
+    for q in quads {
+        let empty: Vec<Point> = []
+        let kids: Vec<u64> = []
+        t.nodes.push(Node { bounds: q, points: empty, children: kids, depth: d })
+        let child = t.nodes.len() - 1
+        t.nodes[idx].children.push(child)
+    }
+    let pts = std.mem.take(mut t.nodes[idx].points)
+    for p in pts {
+        let placed = false
+        let kids2 = t.nodes[idx].children.clone()
+        for c in kids2 {
+            if !placed && t.nodes[c].bounds.contains(p.x, p.y) {
+                t.nodes[c].points.push(p)
+                placed = true
+            }
+        }
+        // Points exactly on the outer right/bottom edge stay in the parent.
+        if !placed { t.nodes[idx].points.push(p) }
+    }
+}
+
+/// Insert a point. Returns false, and stores nothing, when the point is outside the tree bounds.
+pub fn Tree.insert(mut t: Tree, p: Point) -> bool {
+    if !t.nodes[0].bounds.contains(p.x, p.y) { return false }
+    let idx: u64 = 0
+    loop {
+        if t.nodes[idx].children.is_empty() {
+            t.nodes[idx].points.push(p)
+            t.count += 1
+            if t.nodes[idx].points.len() > t.capacity && t.nodes[idx].depth < t.max_depth {
+                t.split(idx)
+            }
+            return true
+        }
+        let next = idx
+        let kids = t.nodes[idx].children.clone()
+        let found = false
+        for c in kids {
+            if !found && t.nodes[c].bounds.contains(p.x, p.y) {
+                next = c
+                found = true
+            }
+        }
+        if !found {
+            t.nodes[idx].points.push(p)
+            t.count += 1
+            return true
+        }
+        idx = next
+    }
+}
+
+priv fn Tree.collect(t: Tree, idx: u64, area: Rect, mut out: Vec<Point>) {
+    // Inclusive overlap, so zero-width query rectangles still reach their points.
+    let nb = t.nodes[idx].bounds
+    if nb.x > area.x + area.w || area.x > nb.x + nb.w || nb.y > area.y + area.h || area.y > nb.y + nb.h { return }
+    for p in t.nodes[idx].points {
+        if p.x >= area.x && p.x <= area.x + area.w && p.y >= area.y && p.y <= area.y + area.h { out.push(p) }
+    }
+    let kids = t.nodes[idx].children.clone()
+    for c in kids { t.collect(c, area, mut out) }
+}
+
+/// All stored points inside `area`.
+pub fn Tree.query_rect(t: Tree, area: Rect) -> Vec<Point> {
+    let out: Vec<Point> = []
+    t.collect(0, area, mut out)
+    out
+}
+
+/// All stored points whose distance from (`x`, `y`) is at most `radius`.
+pub fn Tree.query_radius(t: Tree, x: f64, y: f64, radius: f64) -> Vec<Point> {
+    let area = Rect { x: x - radius, y: y - radius, w: radius * 2.0, h: radius * 2.0 }
+    let found = t.query_rect(area)
+    let out: Vec<Point> = []
+    let r2 = radius * radius
+    for p in found {
+        let dx = p.x - x
+        let dy = p.y - y
+        if dx * dx + dy * dy <= r2 { out.push(p) }
+    }
+    out
+}
+
+/// The stored point closest to (`x`, `y`), or none when the tree is empty.
+/// Ties pick the point with the smaller id.
+pub fn Tree.nearest(t: Tree, x: f64, y: f64) -> Option<Point> {
+    if t.count == 0 { return .None }
+    let all = t.query_rect(t.nodes[0].bounds)
+    let best = all[0]
+    let best_d = (best.x - x) * (best.x - x) + (best.y - y) * (best.y - y)
+    for p in all {
+        let d = (p.x - x) * (p.x - x) + (p.y - y) * (p.y - y)
+        if d < best_d || (d == best_d && p.id < best.id) {
+            best = p
+            best_d = d
+        }
+    }
+    .Some(best)
+}
+
+/// Every stored point.
+pub fn Tree.all(t: Tree) -> Vec<Point> {
+    t.query_rect(t.nodes[0].bounds)
+}

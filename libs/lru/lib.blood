@@ -1,0 +1,154 @@
+/// lru: a least-recently-used cache with a fixed capacity.
+/// When the cache is full, inserting a new key drops the entry that was used
+/// least recently. `get` counts as a use. Keys are strings, values are `V`.
+namespace lru
+
+priv struct Entry<V> {
+    key: str
+    value: V
+    prev: u64
+    next: u64
+    used: bool
+}
+
+/// Least-recently-used cache from string keys to values of type `V`.
+pub struct Cache<V> {
+    priv cap: u64
+    priv entries: Vec<Entry<V>>
+    priv free: Vec<u64>
+    priv index: Map<str, u64>
+    /// Slot of the most recently used entry, or NONE.
+    priv head: u64
+    /// Slot of the least recently used entry, or NONE.
+    priv tail: u64
+    priv hits: u64
+    priv misses: u64
+}
+
+priv const NONE: u64 = 18446744073709551615
+
+/// Make an empty cache that holds at most `capacity` entries. Capacity is at least 1.
+pub fn Cache.new<V>(capacity: u64) -> Cache<V> {
+    Cache { cap: std.num.max(capacity, 1), entries: [], free: [], index: Map.new(), head: NONE, tail: NONE, hits: 0, misses: 0 }
+}
+
+/// Maximum number of entries.
+pub fn Cache.capacity<V>(c: Cache<V>) -> u64 { c.cap }
+
+/// Number of entries stored.
+pub fn Cache.len<V>(c: Cache<V>) -> u64 { c.index.len() }
+
+pub fn Cache.is_empty<V>(c: Cache<V>) -> bool { c.index.is_empty() }
+
+/// Successful lookups so far.
+pub fn Cache.hits<V>(c: Cache<V>) -> u64 { c.hits }
+
+/// Failed lookups so far.
+pub fn Cache.misses<V>(c: Cache<V>) -> u64 { c.misses }
+
+priv fn Cache.unlink<V>(mut c: Cache<V>, i: u64) {
+    let p = c.entries[i].prev
+    let n = c.entries[i].next
+    if p != NONE { c.entries[p].next = n } else { c.head = n }
+    if n != NONE { c.entries[n].prev = p } else { c.tail = p }
+    c.entries[i].prev = NONE
+    c.entries[i].next = NONE
+}
+
+priv fn Cache.push_front<V>(mut c: Cache<V>, i: u64) {
+    c.entries[i].prev = NONE
+    c.entries[i].next = c.head
+    if c.head != NONE { c.entries[c.head].prev = i }
+    c.head = i
+    if c.tail == NONE { c.tail = i }
+}
+
+priv fn Cache.touch<V>(mut c: Cache<V>, i: u64) {
+    if c.head == i { return }
+    c.unlink(i)
+    c.push_front(i)
+}
+
+/// Look up `key`. A hit marks the entry as recently used.
+pub fn Cache.get<V: std.Clone>(mut c: Cache<V>, key: str) -> Option<V> {
+    if c.index.lookup(key) is .Some(i) {
+        c.hits += 1
+        c.touch(i)
+        return .Some(c.entries[i].value.clone())
+    }
+    c.misses += 1
+    .None
+}
+
+/// Look up `key` without changing recency or hit counts.
+pub fn Cache.peek<V: std.Clone>(c: Cache<V>, key: str) -> Option<V> {
+    if c.index.lookup(key) is .Some(i) { return .Some(c.entries[i].value.clone()) }
+    .None
+}
+
+pub fn Cache.contains<V>(c: Cache<V>, key: str) -> bool { c.index.contains(key) }
+
+/// Store `key` = `value`, marking it most recently used.
+/// Returns the key that was evicted, if inserting made the cache too big.
+pub fn Cache.put<V>(mut c: Cache<V>, key: str, move value: V) -> Option<str> {
+    if c.index.lookup(key) is .Some(i) {
+        c.entries[i].value = value
+        c.touch(i)
+        return .None
+    }
+    let evicted: Option<str> = .None
+    if c.index.len() >= c.cap && c.tail != NONE {
+        let victim = c.tail
+        c.unlink(victim)
+        let k = c.entries[victim].key.clone()
+        let _ = c.index.remove(k)
+        c.entries[victim].used = false
+        c.free.push(victim)
+        evicted = .Some(k)
+    }
+    let slot: u64 = 0
+    if !c.free.is_empty() {
+        slot = c.free.pop() ?? 0
+        c.entries[slot] = Entry<V> { key: key.clone(), value: value, prev: NONE, next: NONE, used: true }
+    } else {
+        slot = c.entries.len()
+        c.entries.push(Entry<V> { key: key.clone(), value: value, prev: NONE, next: NONE, used: true })
+    }
+    c.index.insert(key.clone(), slot)
+    c.push_front(slot)
+    evicted
+}
+
+/// Remove `key`. Returns its value if it was present.
+pub fn Cache.remove<V: std.Clone>(mut c: Cache<V>, key: str) -> Option<V> {
+    let found = c.index.lookup(key)
+    if found is .Some(i) {
+        c.unlink(i)
+        let _ = c.index.remove(key)
+        c.entries[i].used = false
+        c.free.push(i)
+        let v = c.entries[i].value.clone()
+        return .Some(v)
+    }
+    .None
+}
+
+/// Keys from most recently used to least recently used.
+pub fn Cache.keys_mru<V>(c: Cache<V>) -> Vec<str> {
+    let out: Vec<str> = []
+    let i = c.head
+    while i != NONE {
+        out.push(c.entries[i].key.clone())
+        i = c.entries[i].next
+    }
+    out
+}
+
+/// Drop every entry. Hit and miss counts stay.
+pub fn Cache.clear<V>(mut c: Cache<V>) {
+    c.entries.clear()
+    c.free.clear()
+    c.index = Map.new()
+    c.head = NONE
+    c.tail = NONE
+}

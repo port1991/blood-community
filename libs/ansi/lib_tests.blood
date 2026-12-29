@@ -1,0 +1,44 @@
+namespace ansi
+
+test "basic styles" {
+    assert bold("hi") == "\x1b[1mhi\x1b[0m"
+    assert dim("hi") == "\x1b[2mhi\x1b[0m"
+    assert italic("hi") == "\x1b[3mhi\x1b[0m"
+    assert underline("hi") == "\x1b[4mhi\x1b[0m"
+    assert red("err") == "\x1b[31merr\x1b[0m"
+    assert green("ok") == "\x1b[32mok\x1b[0m"
+    assert yellow("w") == "\x1b[33mw\x1b[0m"
+    assert blue("b") == "\x1b[34mb\x1b[0m"
+    assert magenta("m") == "\x1b[35mm\x1b[0m"
+    assert cyan("c") == "\x1b[36mc\x1b[0m"
+    assert white("w") == "\x1b[37mw\x1b[0m"
+    assert reset() == "\x1b[0m"
+}
+
+test "combined style and extended colors" {
+    let st = Style { bold: true, underline: true, fg: .Some(.BrightCyan), bg: .Some(.Black) }
+    assert paint("x", st) == "\x1b[1;4;96;40mx\x1b[0m"
+    assert rgb("x", 255, 128, 0) == "\x1b[38;2;255;128;0mx\x1b[0m"
+    assert indexed("x", 200) == "\x1b[38;5;200mx\x1b[0m"
+    let bg = Style { bg: .Some(.Rgb { r: 1, g: 2, b: 3 }) }
+    assert paint("y", bg) == "\x1b[48;2;1;2;3my\x1b[0m"
+    let bg2 = Style { bg: .Some(.Indexed(9)), strikethrough: true, reverse: true }
+    assert paint("y", bg2) == "\x1b[7;9;48;5;9my\x1b[0m"
+    assert paint("plain", Style {}) == "plain"
+}
+
+test "strip and visible length" {
+    assert strip(red("err")) == "err"
+    assert strip("plain") == "plain"
+    assert strip("") == ""
+    let mixed = ""
+    mixed.push(bold("a"))
+    mixed.push(blue("bc"))
+    mixed.push("d")
+    assert strip(mixed) == "abcd"
+    assert visible_len(mixed) == 4
+    assert visible_len(green("héllo")) == 5
+    assert strip("\x1b[2J\x1b[Hhome") == "home"
+    assert strip("tail\x1b") == "tail"
+    assert strip("\x1b[31") == ""
+}

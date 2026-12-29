@@ -1,0 +1,141 @@
+namespace glob
+
+priv fn m(p: str, t: str) -> bool { matches(p, t) ?? false }
+
+test "literals and simple wildcards" {
+    assert m("", "")
+    assert !m("", "a")
+    assert m("abc", "abc")
+    assert !m("abc", "abd")
+    assert !m("abc", "abcd")
+    assert m("*", "")
+    assert m("*", "anything")
+    assert m("a*", "a")
+    assert m("a*", "abc")
+    assert !m("a*", "ba")
+    assert m("*c", "abc")
+    assert m("a*c", "ac")
+    assert m("a*c", "abbbc")
+    assert m("*.blood", "lib.blood")
+    assert !m("*.blood", "lib.bloodx")
+    assert m("a*b*c", "aXbYc")
+    assert m("**a", "bba")
+    assert m("src/*/main", "src/app/main")
+}
+
+test "question mark" {
+    assert m("?", "a")
+    assert !m("?", "")
+    assert !m("?", "ab")
+    assert m("a?c", "abc")
+    assert m("???", "xyz")
+    assert m("héllo", "héllo")
+    assert m("h?llo", "héllo")
+    assert m("?", "🩸")
+    assert !m("??", "🩸")
+}
+
+test "character classes" {
+    assert m("[abc]", "b")
+    assert !m("[abc]", "d")
+    assert m("[a-z]", "q")
+    assert !m("[a-z]", "Q")
+    assert m("[!a-z]", "Q")
+    assert m("[^0-9]", "x")
+    assert !m("[^0-9]", "5")
+    assert m("file[0-9][0-9].txt", "file42.txt")
+    assert !m("file[0-9][0-9].txt", "file4a.txt")
+    assert m("[]a]", "]")
+    assert m("[a-]", "-")
+    assert m("[!]", "[!]")
+    assert !m("[!]", "x")
+    assert m("[!]a]", "x")
+    assert !m("[!]a]", "a")
+    assert m(r"[]]", "]")
+}
+
+test "escapes" {
+    assert m("a\\*b", "a*b")
+    assert !m("a\\*b", "axxb")
+    assert m("\\?", "?")
+    assert m("\\\\", "\\")
+    assert m("\\[a]", "[a]")
+}
+
+test "case insensitive" {
+    assert !(m("*.TXT", "readme.txt"))
+    assert matches_ignore_case("*.TXT", "readme.txt") ?? false
+    assert matches_ignore_case("[A-Z]", "q") ?? false
+    assert matches_ignore_case("Hello", "hELLo") ?? false
+    assert !(matches_ignore_case("[A-Z]", "5") ?? true)
+}
+
+test "pattern errors" {
+    // An unclosed "[" is a literal "[", as in shell globbing.
+    assert m("a[bc", "a[bc")
+    assert !m("a[bc", "abc")
+    let b: u64 = try { let _ = Pattern.compile("ab\\")?; 0 } catch { Error.TrailingEscape => 1 }
+    assert b == 1
+    assert matches("x[", "x[") ?? false
+}
+
+test "literal detection" {
+    assert is_literal("plain.txt") ?? false
+    assert is_literal("a\\*b") ?? false
+    assert !(is_literal("a*b") ?? true)
+    assert !(is_literal("[a]") ?? true)
+}
+
+test "hard patterns stay fast and right" {
+    let text = ""
+    for _ in 0..200 { text.push("a") }
+    assert !m("*a*a*a*a*a*a*a*b", text)
+    text.push("b")
+    assert m("*a*a*a*a*a*a*a*b", text)
+    assert m("*a*b*", text)
+}
+
+fn matches_reference(p: Vec<u32>, t: Vec<u32>) -> bool {
+    // Simple recursive reference matcher over tokens is overkill; use DP.
+    let n = p.len()
+    let m2 = t.len()
+    // dp[i][j]: p[i..] matches t[j..]. Patterns here only use literals, '*', '?'.
+    let dp: Vec<bool> = Vec.filled((n + 1) * (m2 + 1), false)
+    dp[n * (m2 + 1) + m2] = true
+    let i = n
+    while i > 0 {
+        i -= 1
+        let j = m2 + 1
+        while j > 0 {
+            j -= 1
+            let here = false
+            if p[i] == '*' {
+                here = dp[(i + 1) * (m2 + 1) + j] || (j < m2 && dp[i * (m2 + 1) + j + 1])
+            } else if j < m2 {
+                let ok = p[i] == '?' || p[i] == t[j]
+                here = ok && dp[(i + 1) * (m2 + 1) + j + 1]
+            }
+            dp[i * (m2 + 1) + j] = here
+        }
+    }
+    dp[0]
+}
+
+test "random patterns agree with dynamic programming" {
+    let alphabet = "ab*?"
+    let letters = "ab"
+    let r = std.rand.seeded(5)
+    for _ in 0..3000 {
+        let p = ""
+        let plen = r.below(7)
+        for _ in 0..plen { p.push(std.text.from_utf8([alphabet.byte(r.below(4))]) ?? "") }
+        let t = ""
+        let tlen = r.below(7)
+        for _ in 0..tlen { t.push(std.text.from_utf8([letters.byte(r.below(2))]) ?? "") }
+        let pc: Vec<u32> = []
+        for c in p.chars() { let v: u32 = c; pc.push(v) }
+        let tc: Vec<u32> = []
+        for c in t.chars() { let v: u32 = c; tc.push(v) }
+        assert m(p, t) == matches_reference(pc, tc)
+    }
+}

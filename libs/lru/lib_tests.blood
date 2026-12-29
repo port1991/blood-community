@@ -1,0 +1,137 @@
+namespace lru
+
+priv fn join(ks: Vec<str>) -> str { std.text.join(ks, ",") }
+
+test "put get and eviction order" {
+    let c: Cache<u64> = Cache.new(2)
+    assert c.is_empty()
+    assert c.put("a", 1) == .None
+    assert c.put("b", 2) == .None
+    assert c.get("a") == .Some(1)
+    assert c.put("c", 3) == .Some("b")
+    assert c.get("b") == .None
+    assert c.get("c") == .Some(3)
+    assert c.get("a") == .Some(1)
+    assert join(c.keys_mru()) == "a,c"
+    assert c.len() == 2
+    assert c.hits == 3
+    assert c.misses == 1
+}
+
+test "update existing key" {
+    let c: Cache<str> = Cache.new(2)
+    let _ = c.put("a", "one")
+    let _ = c.put("b", "two")
+    assert c.put("a", "uno") == .None
+    assert c.peek("a") == .Some("uno")
+    assert join(c.keys_mru()) == "a,b"
+    assert c.len() == 2
+}
+
+test "peek does not change order" {
+    let c: Cache<u64> = Cache.new(3)
+    let _ = c.put("a", 1)
+    let _ = c.put("b", 2)
+    assert c.peek("a") == .Some(1)
+    assert join(c.keys_mru()) == "b,a"
+    assert c.hits == 0 && c.misses == 0
+    assert c.contains("a") && !c.contains("z")
+}
+
+test "remove and reuse slots" {
+    let c: Cache<u64> = Cache.new(2)
+    let _ = c.put("a", 1)
+    let _ = c.put("b", 2)
+    assert c.remove("a") == .Some(1)
+    assert c.remove("a") == .None
+    assert c.len() == 1
+    assert c.put("c", 3) == .None
+    assert join(c.keys_mru()) == "c,b"
+    assert c.remove("b") == .Some(2)
+    assert join(c.keys_mru()) == "c"
+    c.clear()
+    assert c.is_empty()
+    assert c.put("z", 9) == .None
+    assert c.get("z") == .Some(9)
+}
+
+test "capacity one" {
+    let c: Cache<u64> = Cache.new(0)
+    assert c.capacity() == 1
+    assert c.put("a", 1) == .None
+    assert c.put("b", 2) == .Some("a")
+    assert c.get("a") == .None
+    assert c.get("b") == .Some(2)
+}
+
+test "random operations match a simple model" {
+    let cap: u64 = 5
+    let c: Cache<u64> = Cache.new(cap)
+    // Model: order[0] is most recently used.
+    let order: Vec<str> = []
+    let vals: Map<str, u64> = Map.new()
+    let r = std.rand.seeded(8)
+    for step in 0..2000 {
+        let k = ""
+        std.text.push_u64(mut k, r.below(9))
+        let op = r.below(4)
+        if op == 0 || op == 1 {
+            let ev = c.put(k, step)
+            let existed = vals.contains(k)
+            if existed {
+                let pos: u64 = 0
+                for i in 0..order.len() {
+                    if order[i] == k { pos = i }
+                }
+                let _ = order.remove(pos) ?? ""
+                order = prepend(order, k)
+                vals.insert(k, step)
+                assert ev == .None
+            } else {
+                let dropped: Option<str> = .None
+                if order.len() >= cap {
+                    let last = order.pop() ?? ""
+                    let _ = vals.remove(last)
+                    dropped = .Some(last)
+                }
+                order = prepend(order, k)
+                vals.insert(k, step)
+                assert ev == dropped
+            }
+        } else if op == 2 {
+            let got = c.get(k)
+            if vals.lookup(k) is .Some(v) {
+                assert got == .Some(v)
+                let pos: u64 = 0
+                for i in 0..order.len() {
+                    if order[i] == k { pos = i }
+                }
+                let _ = order.remove(pos) ?? ""
+                order = prepend(order, k)
+            } else {
+                assert got == .None
+            }
+        } else {
+            let got = c.remove(k)
+            if vals.lookup(k) is .Some(v) {
+                assert got == .Some(v)
+                let pos: u64 = 0
+                for i in 0..order.len() {
+                    if order[i] == k { pos = i }
+                }
+                let _ = order.remove(pos) ?? ""
+                let _ = vals.remove(k)
+            } else {
+                assert got == .None
+            }
+        }
+        assert c.len() == order.len()
+        assert join(c.keys_mru()) == join(order)
+    }
+}
+
+priv fn prepend(xs: Vec<str>, k: str) -> Vec<str> {
+    let out: Vec<str> = [k.clone()]
+    for x in xs { out.push(x.clone()) }
+    out
+}

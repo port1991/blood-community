@@ -1,0 +1,178 @@
+/// ansi: color and style plain terminal text with ANSI escape codes.
+///
+/// Build styled strings for command-line output: bold, dim, italic, underline,
+/// the 16 basic colors, the 256-color palette, and 24-bit truecolor.
+/// Also strips escape codes and measures the visible width of styled text.
+namespace ansi
+
+/// A color for text or background.
+@derive(Copy, Eq)
+pub enum Color {
+    Black
+    Red
+    Green
+    Yellow
+    Blue
+    Magenta
+    Cyan
+    White
+    BrightBlack
+    BrightRed
+    BrightGreen
+    BrightYellow
+    BrightBlue
+    BrightMagenta
+    BrightCyan
+    BrightWhite
+    /// Palette index 0..255.
+    Indexed { n: u8 }
+    /// 24-bit color.
+    Rgb { r: u8, g: u8, b: u8 }
+}
+
+/// Text style. `fg` and `bg` are optional.
+@derive(Copy)
+pub struct Style {
+    pub bold: bool = false
+    pub dim: bool = false
+    pub italic: bool = false
+    pub underline: bool = false
+    pub reverse: bool = false
+    pub strikethrough: bool = false
+    pub fg: Option<Color> = .None
+    pub bg: Option<Color> = .None
+}
+
+priv const ESC: str = "\x1b["
+
+priv fn push_num(mut s: str, n: u64) { std.text.push_u64(mut s, n) }
+
+priv fn push_color(mut s: str, c: Color, background: bool) {
+    match c {
+        .Black => s.push(if background { "40" } else { "30" }),
+        .Red => s.push(if background { "41" } else { "31" }),
+        .Green => s.push(if background { "42" } else { "32" }),
+        .Yellow => s.push(if background { "43" } else { "33" }),
+        .Blue => s.push(if background { "44" } else { "34" }),
+        .Magenta => s.push(if background { "45" } else { "35" }),
+        .Cyan => s.push(if background { "46" } else { "36" }),
+        .White => s.push(if background { "47" } else { "37" }),
+        .BrightBlack => s.push(if background { "100" } else { "90" }),
+        .BrightRed => s.push(if background { "101" } else { "91" }),
+        .BrightGreen => s.push(if background { "102" } else { "92" }),
+        .BrightYellow => s.push(if background { "103" } else { "93" }),
+        .BrightBlue => s.push(if background { "104" } else { "94" }),
+        .BrightMagenta => s.push(if background { "105" } else { "95" }),
+        .BrightCyan => s.push(if background { "106" } else { "96" }),
+        .BrightWhite => s.push(if background { "107" } else { "97" }),
+        .Indexed(n) => {
+            s.push(if background { "48;5;" } else { "38;5;" })
+            push_num(mut s, n.to_u64())
+        },
+        .Rgb { r, g, b } => {
+            s.push(if background { "48;2;" } else { "38;2;" })
+            push_num(mut s, r.to_u64())
+            s.push(";")
+            push_num(mut s, g.to_u64())
+            s.push(";")
+            push_num(mut s, b.to_u64())
+        },
+    }
+}
+
+/// The escape sequence that turns `style` on. Empty when the style changes nothing.
+pub fn Style.start(st: Style) -> str {
+    let codes: Vec<str> = []
+    if st.bold { codes.push("1") }
+    if st.dim { codes.push("2") }
+    if st.italic { codes.push("3") }
+    if st.underline { codes.push("4") }
+    if st.reverse { codes.push("7") }
+    if st.strikethrough { codes.push("9") }
+    if st.fg is .Some(c) {
+        let s = ""
+        push_color(mut s, c, false)
+        codes.push(s)
+    }
+    if st.bg is .Some(c) {
+        let s = ""
+        push_color(mut s, c, true)
+        codes.push(s)
+    }
+    if codes.is_empty() { return "" }
+    let out = ESC
+    out.push(std.text.join(codes, ";"))
+    out.push("m")
+    out
+}
+
+/// The escape sequence that resets all styles.
+pub fn reset() -> str { "\x1b[0m" }
+
+/// Wrap `text` in `style`, followed by a reset. Unstyled text is returned unchanged.
+pub fn paint(text: str, style: Style) -> str {
+    let start = style.start()
+    if start.is_empty() { return text.clone() }
+    let out = start
+    out.push(text)
+    out.push(reset())
+    out
+}
+
+priv fn simple(text: str, code_style: Style) -> str { paint(text, code_style) }
+
+pub fn bold(text: str) -> str { simple(text, Style { bold: true }) }
+pub fn dim(text: str) -> str { simple(text, Style { dim: true }) }
+pub fn italic(text: str) -> str { simple(text, Style { italic: true }) }
+pub fn underline(text: str) -> str { simple(text, Style { underline: true }) }
+pub fn red(text: str) -> str { simple(text, Style { fg: .Some(.Red) }) }
+pub fn green(text: str) -> str { simple(text, Style { fg: .Some(.Green) }) }
+pub fn yellow(text: str) -> str { simple(text, Style { fg: .Some(.Yellow) }) }
+pub fn blue(text: str) -> str { simple(text, Style { fg: .Some(.Blue) }) }
+pub fn magenta(text: str) -> str { simple(text, Style { fg: .Some(.Magenta) }) }
+pub fn cyan(text: str) -> str { simple(text, Style { fg: .Some(.Cyan) }) }
+pub fn white(text: str) -> str { simple(text, Style { fg: .Some(.White) }) }
+
+/// Color text with a 24-bit foreground color.
+pub fn rgb(text: str, r: u8, g: u8, b: u8) -> str {
+    simple(text, Style { fg: .Some(.Rgb { r, g, b }) })
+}
+
+/// Color text with a palette index.
+pub fn indexed(text: str, n: u8) -> str {
+    simple(text, Style { fg: .Some(.Indexed(n)) })
+}
+
+/// Remove ANSI escape sequences (CSI sequences ending in a letter, and simple
+/// two-byte escapes) from `text`.
+pub fn strip(text: str) -> str {
+    let out = ""
+    let i: u64 = 0
+    while i < text.len() {
+        let c = text.byte(i)
+        if c == 0x1b {
+            if i + 1 < text.len() && text.byte(i + 1) == '[' {
+                i += 2
+                while i < text.len() && !(text.byte(i) >= 0x40 && text.byte(i) <= 0x7e) { i += 1 }
+                if i < text.len() { i += 1 }
+            } else if i + 1 < text.len() {
+                i += 2
+            } else {
+                i += 1
+            }
+        } else {
+            let start = i
+            while i < text.len() && text.byte(i) != 0x1b { i += 1 }
+            out.push(text[start..i])
+        }
+    }
+    out
+}
+
+/// Number of Unicode characters in `text`, ignoring ANSI escape sequences.
+pub fn visible_len(text: str) -> u64 {
+    let plain = strip(text)
+    let n: u64 = 0
+    for _ in plain.chars() { n += 1 }
+    n
+}

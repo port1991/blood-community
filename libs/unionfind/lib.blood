@@ -1,0 +1,85 @@
+/// unionfind: disjoint-set union (union-find) over items numbered 0..n.
+/// Tracks which items belong to the same group, with path compression and union by size.
+/// Useful for connected components, Kruskal's minimum spanning tree, clustering and percolation.
+namespace unionfind
+
+/// A collection of disjoint sets of the items 0, 1, ..., n-1.
+pub struct Sets {
+    priv parent: Vec<u64>
+    priv size: Vec<u64>
+    priv count: u64
+}
+
+/// Make `n` sets, each holding one item.
+pub fn Sets.new(n: u64) -> Sets {
+    let parent: Vec<u64> = []
+    let size: Vec<u64> = []
+    for i in 0..n {
+        parent.push(i)
+        size.push(1)
+    }
+    Sets { parent, size, count: n }
+}
+
+/// How many items there are.
+pub fn Sets.len(s: Sets) -> u64 { s.parent.len() }
+
+/// How many separate sets remain.
+pub fn Sets.set_count(s: Sets) -> u64 { s.count }
+
+priv fn Sets.root(mut s: Sets, x: u64) -> u64 {
+    let r = x
+    while s.parent[r] != r { r = s.parent[r] }
+    // Path compression: point everything on the way straight at the root.
+    let c = x
+    while s.parent[c] != r {
+        let next = s.parent[c]
+        s.parent[c] = r
+        c = next
+    }
+    r
+}
+
+/// The representative of the set that holds `x`. Two items are in the same set
+/// exactly when they have the same representative.
+pub fn Sets.find(mut s: Sets, x: u64) -> u64 requires x < s.len() {
+    s.root(x)
+}
+
+/// Join the sets of `a` and `b`. Returns true if they were separate before.
+pub fn Sets.union(mut s: Sets, a: u64, b: u64) -> bool requires a < s.len() && b < s.len() {
+    let ra = s.root(a)
+    let rb = s.root(b)
+    if ra == rb { return false }
+    let big = ra
+    let small = rb
+    if s.size[ra] < s.size[rb] {
+        big = rb
+        small = ra
+    }
+    s.parent[small] = big
+    s.size[big] += s.size[small]
+    s.count -= 1
+    true
+}
+
+/// True when `a` and `b` are in the same set.
+pub fn Sets.connected(mut s: Sets, a: u64, b: u64) -> bool requires a < s.len() && b < s.len() {
+    s.root(a) == s.root(b)
+}
+
+/// How many items are in the set that holds `x`.
+pub fn Sets.set_size(mut s: Sets, x: u64) -> u64 requires x < s.len() {
+    let r = s.root(x)
+    s.size[r]
+}
+
+/// The members of the set that holds `x`, in increasing order.
+pub fn Sets.members(mut s: Sets, x: u64) -> Vec<u64> requires x < s.len() {
+    let r = s.root(x)
+    let out: Vec<u64> = []
+    for i in 0..s.parent.len() {
+        if s.root(i) == r { out.push(i) }
+    }
+    out
+}

@@ -1,0 +1,82 @@
+/// Runs the README example of every library and checks its output.
+namespace demo
+
+priv fn line(mut out: str, s: str) {
+    out.push(s)
+    out.push("\n")
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let out = ""
+    let ok = true
+
+    // base62
+    let id = base62.encode_u64(123456789)
+    line(mut out, "base62: $id")
+    if id != "8M0kX" { ok = false }
+
+    // unionfind
+    let sets = unionfind.Sets.new(5)
+    let _ = sets.union(0, 1)
+    let _ = sets.union(1, 2)
+    let groups = sets.set_count()
+    line(mut out, "unionfind: $groups groups")
+    if groups != 3 || !sets.connected(0, 2) { ok = false }
+
+    // glob
+    let hit = glob.matches("*.blood", "main.blood") ?? false
+    line(mut out, "glob: $hit")
+    if !hit { ok = false }
+
+    // rle
+    let raw: Vec<u8> = Vec.filled(100, 65)
+    let packed = rle.encode(raw)
+    let plen = packed.len()
+    line(mut out, "rle: 100 bytes -> $plen bytes")
+    if plen != 2 { ok = false }
+
+    // quadtree
+    let tree = quadtree.Tree.new(quadtree.Rect { x: 0.0, y: 0.0, w: 100.0, h: 100.0 }, 4, 8)
+    let _ = tree.insert(quadtree.Point { x: 10.0, y: 10.0, id: 1 })
+    let _ = tree.insert(quadtree.Point { x: 80.0, y: 80.0, id: 2 })
+    let near = tree.nearest(12.0, 9.0) ?? quadtree.Point { x: 0.0, y: 0.0, id: 0 }
+    let nid = near.id
+    line(mut out, "quadtree: nearest id $nid")
+    if nid != 1 { ok = false }
+
+    // expr
+    let vars: Map<str, f64> = Map.new()
+    vars.insert("x", 4.0)
+    let v = expr.eval_with("2 * x + sqrt(9)", vars) ?? 0.0
+    line(mut out, "expr: $v")
+    if v != 11.0 { ok = false }
+
+    // fenwick
+    let fw = fenwick.Tree.from_values([3, 1, 4, 1, 5])
+    let rs = fw.range_sum(1, 4)
+    line(mut out, "fenwick: $rs")
+    if rs != 6 { ok = false }
+
+    // stats
+    let xs: Vec<f64> = [2.0, 4.0, 4.0, 4.0, 5.0, 5.0, 7.0, 9.0]
+    let m = stats.median(xs) ?? 0.0
+    line(mut out, "stats: median $m")
+    if m != 4.5 { ok = false }
+
+    // ansi
+    let plain = ansi.strip(ansi.red("error"))
+    line(mut out, "ansi: $plain")
+    if plain != "error" { ok = false }
+
+    // lru
+    let cache: lru.Cache<str> = lru.Cache.new(2)
+    let _ = cache.put("a", "apple")
+    let _ = cache.put("b", "banana")
+    let _ = cache.get("a")
+    let evicted = cache.put("c", "cherry") ?? ""
+    line(mut out, "lru: evicted $evicted")
+    if evicted != "b" { ok = false }
+
+    std.sys.Stdio.write_out(out)?
+    if ok { 0 } else { 1 }
+}

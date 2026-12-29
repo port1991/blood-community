@@ -1,0 +1,5 @@
+Package {
+    name: "base62"
+    version: "0.1.0"
+    caps: []
+}

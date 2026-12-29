@@ -1,0 +1,83 @@
+/// rle: run-length encoding for bytes.
+///
+/// Format: a stream of packets.
+/// - A run packet starts with a control byte 0x80..0xFF. The run length is
+///   (control - 0x80) + 3, so 3..130 equal bytes, followed by the repeated byte.
+/// - A literal packet starts with a control byte 0x00..0x7F. It is followed by
+///   (control + 1) literal bytes, so 1..128 bytes.
+/// Runs shorter than 3 bytes are stored as literals. Works best on data with
+/// repeated bytes, such as simple images, masks and padding.
+namespace rle
+
+@derive(Copy, Eq)
+pub enum Error {
+    /// The input ended in the middle of a packet.
+    Truncated { at: u64 }
+    /// Decoding would produce more than `max_output` bytes.
+    TooLarge { limit: u64 }
+}
+
+priv const MIN_RUN: u64 = 3
+priv const MAX_RUN: u64 = 130
+priv const MAX_LIT: u64 = 128
+
+priv fn push_literals(mut out: Vec<u8>, data: [u8], from: u64, to: u64) {
+    let at = from
+    while at < to {
+        let n = std.num.min(MAX_LIT, to - at)
+        out.push((n - 1).to_u8())
+        for i in at..at + n { out.push(data[i]) }
+        at += n
+    }
+}
+
+/// Compress bytes.
+pub fn encode(data: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    let lit_start: u64 = 0
+    while i < data.len() {
+        let run: u64 = 1
+        while i + run < data.len() && data[i + run] == data[i] && run < MAX_RUN { run += 1 }
+        if run >= MIN_RUN {
+            push_literals(mut out, data, lit_start, i)
+            out.push((0x80 + run - MIN_RUN).to_u8())
+            out.push(data[i])
+            i += run
+            lit_start = i
+        } else {
+            i += 1
+        }
+    }
+    push_literals(mut out, data, lit_start, data.len())
+    out
+}
+
+/// Decompress bytes made by `encode`. `max_output` caps the decoded size, so
+/// hostile input cannot make the output grow without bound.
+pub fn decode(data: [u8], max_output: u64) -> Vec<u8> fails { Error } {
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i < data.len() {
+        let c = data[i]
+        if c >= 0x80 {
+            if i + 1 >= data.len() { fail Error.Truncated { at: i } }
+            let n = (c - 0x80).to_u64() + MIN_RUN
+            if n > max_output - std.num.min(out.len(), max_output) { fail Error.TooLarge { limit: max_output } }
+            for _ in 0..n { out.push(data[i + 1]) }
+            i += 2
+        } else {
+            let n = c.to_u64() + 1
+            if i + 1 + n > data.len() { fail Error.Truncated { at: i } }
+            if n > max_output - std.num.min(out.len(), max_output) { fail Error.TooLarge { limit: max_output } }
+            for k in 0..n { out.push(data[i + 1 + k]) }
+            i += 1 + n
+        }
+    }
+    out
+}
+
+/// Decompress with a default cap of 256 MiB.
+pub fn decode_default(data: [u8]) -> Vec<u8> fails { Error } {
+    decode(data, 268435456)?
+}

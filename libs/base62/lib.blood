@@ -1,0 +1,112 @@
+/// base62: compact text for numbers and bytes, using the alphabet 0-9, A-Z, a-z.
+/// Handy for short ids, URL slugs and file names. No host access needed.
+namespace base62
+
+/// The 62 symbols, in value order.
+pub const ALPHABET: str = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+
+@derive(Copy, Eq)
+pub enum Error {
+    /// The text was empty where a number was expected.
+    Empty
+    /// A character outside the base62 alphabet, at this byte offset.
+    BadChar { at: u64 }
+    /// The number does not fit in a u64.
+    Overflow
+}
+
+priv fn digit_value(c: u8) -> u64 fails { Error } {
+    if c >= '0' && c <= '9' { (c - '0').to_u64() }
+    else if c >= 'A' && c <= 'Z' { (c - 'A').to_u64() + 10 }
+    else if c >= 'a' && c <= 'z' { (c - 'a').to_u64() + 36 }
+    else { fail Error.BadChar { at: 0 } }
+}
+
+/// Encode an unsigned 64-bit number. `encode_u64(0)` is `"0"`.
+pub fn encode_u64(n: u64) -> str {
+    if n == 0 { return "0" }
+    let digits: Vec<u8> = []
+    let v = n
+    while v > 0 {
+        digits.push(ALPHABET.byte(v % 62))
+        v /= 62
+    }
+    let out = ""
+    let i = digits.len()
+    while i > 0 {
+        i -= 1
+        out.push(std.text.from_utf8([digits[i]]) ?? "")
+    }
+    out
+}
+
+/// Decode text made by `encode_u64`. Fails on empty text, bad characters, or overflow.
+pub fn decode_u64(s: str) -> u64 fails { Error } {
+    if s.is_empty() { fail Error.Empty }
+    let v: u64 = 0
+    for i in 0..s.len() {
+        let d = digit_value(s.byte(i)) catch { Error.BadChar { at: _ } => fail Error.BadChar { at: i }, _ => fail Error.Empty }
+        if v > (std.u64.MAX - d) / 62 { fail Error.Overflow }
+        v = v * 62 + d
+    }
+    v
+}
+
+/// Encode bytes as base62. Each leading zero byte becomes one leading '0' character,
+/// so `decode_bytes(encode_bytes(b))` returns exactly `b`.
+pub fn encode_bytes(data: [u8]) -> str {
+    let zeros: u64 = 0
+    while zeros < data.len() && data[zeros] == 0 { zeros += 1 }
+    // Repeated division by 62 on a big-endian byte string.
+    let work: Vec<u8> = []
+    for i in zeros..data.len() { work.push(data[i]) }
+    let digits: Vec<u8> = []
+    let start: u64 = 0
+    while start < work.len() {
+        let rem: u64 = 0
+        for i in start..work.len() {
+            let acc = rem * 256 + work[i].to_u64()
+            work[i] = (acc / 62).to_u8()
+            rem = acc % 62
+        }
+        digits.push(ALPHABET.byte(rem))
+        while start < work.len() && work[start] == 0 { start += 1 }
+    }
+    let out = ""
+    for _ in 0..zeros { out.push("0") }
+    let i = digits.len()
+    while i > 0 {
+        i -= 1
+        out.push(std.text.from_utf8([digits[i]]) ?? "")
+    }
+    out
+}
+
+/// Decode text made by `encode_bytes`.
+pub fn decode_bytes(s: str) -> Vec<u8> fails { Error } {
+    let zeros: u64 = 0
+    while zeros < s.len() && s.byte(zeros) == '0' { zeros += 1 }
+    // Repeated multiply by 62 on a big-endian byte string.
+    let bytes: Vec<u8> = []
+    for i in zeros..s.len() {
+        let d = digit_value(s.byte(i)) catch { Error.BadChar { at: _ } => fail Error.BadChar { at: i }, _ => fail Error.Empty }
+        let carry = d
+        let j = bytes.len()
+        while j > 0 {
+            j -= 1
+            let acc = bytes[j].to_u64() * 62 + carry
+            bytes[j] = (acc % 256).to_u8()
+            carry = acc / 256
+        }
+        while carry > 0 {
+            let grown: Vec<u8> = [(carry % 256).to_u8()]
+            for b in bytes { grown.push(b) }
+            bytes = grown
+            carry /= 256
+        }
+    }
+    let out: Vec<u8> = []
+    for _ in 0..zeros { out.push(0) }
+    for b in bytes { out.push(b) }
+    out
+}

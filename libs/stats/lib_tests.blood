@@ -1,0 +1,74 @@
+namespace stats
+
+priv fn near(a: f64, b: f64) -> bool { std.f64.abs(a - b) <= 1e-9 * std.num.max(1.0, std.f64.abs(b)) }
+
+priv fn fails_empty() -> bool {
+    let ok = try { let _ = mean([])?; true } catch { _ => false }
+    !ok
+}
+
+test "sum mean min max" {
+    let xs: Vec<f64> = [2.0, 4.0, 4.0, 4.0, 5.0, 5.0, 7.0, 9.0]
+    assert sum(xs) == 40.0
+    assert mean(xs)? == 5.0
+    assert min(xs)? == 2.0
+    assert max(xs)? == 9.0
+    assert sum([]) == 0.0
+    assert fails_empty()
+}
+
+test "median quartiles percentiles" {
+    let xs: Vec<f64> = [2.0, 4.0, 4.0, 4.0, 5.0, 5.0, 7.0, 9.0]
+    assert median(xs)? == 4.5
+    let odd: Vec<f64> = [9.0, 1.0, 5.0]
+    assert median(odd)? == 5.0
+    let even: Vec<f64> = [4.0, 1.0, 3.0, 2.0]
+    assert median(even)? == 2.5
+    assert near(percentile(even, 25.0)?, 1.75)
+    assert near(percentile(even, 75.0)?, 3.25)
+    assert percentile(xs, 0.0)? == 2.0
+    assert near(percentile(xs, 10.0)?, 3.4)
+    assert percentile(xs, 25.0)? == 4.0
+    assert percentile(xs, 50.0)? == 4.5
+    assert percentile(xs, 75.0)? == 5.5
+    assert near(percentile(xs, 90.0)?, 7.6)
+    assert percentile(xs, 100.0)? == 9.0
+    let q = quartiles(xs)?
+    assert q.0 == 4.0 && q.1 == 4.5 && q.2 == 5.5
+    let bad = try { let _ = percentile(xs, 101.0)?; true } catch { Error.BadPercentile => false, _ => true }
+    assert !bad
+    let nan = try { let _ = percentile(xs, 0.0 / 0.0)?; true } catch { Error.BadPercentile => false, _ => true }
+    assert !nan
+}
+
+test "variance and standard deviation" {
+    let xs: Vec<f64> = [2.0, 4.0, 4.0, 4.0, 5.0, 5.0, 7.0, 9.0]
+    assert near(variance_population(xs)?, 4.0)
+    assert near(variance_sample(xs)?, 4.571428571428571)
+    assert near(stddev_population(xs)?, 2.0)
+    assert near(stddev_sample(xs)?, std.f64.sqrt(4.571428571428571))
+    let one: Vec<f64> = [3.0]
+    let few = try { let _ = variance_sample(one)?; true } catch { Error.TooFew => false, _ => true }
+    assert !few
+    assert variance_population(one)? == 0.0
+}
+
+test "mode picks most frequent" {
+    let xs: Vec<f64> = [2.0, 4.0, 4.0, 4.0, 5.0, 5.0, 7.0, 9.0]
+    assert mode(xs)? == 4.0
+    let tie: Vec<f64> = [3.0, 1.0, 3.0, 1.0, 2.0]
+    assert mode(tie)? == 1.0
+}
+
+test "covariance and correlation" {
+    let xs: Vec<f64> = [2.0, 4.0, 4.0, 4.0, 5.0, 5.0, 7.0, 9.0]
+    let ys: Vec<f64> = [1.0, 3.0, 5.0, 7.0, 9.0, 11.0, 13.0, 15.0]
+    assert near(covariance(xs, ys)?, 9.714285714285714)
+    assert near(correlation(xs, ys)?, 0.9274260335029676)
+    assert near(correlation(ys, ys)?, 1.0)
+    let neg: Vec<f64> = [15.0, 13.0, 11.0, 9.0, 7.0, 5.0, 3.0, 1.0]
+    assert near(correlation(ys, neg)?, -1.0)
+    let short: Vec<f64> = [1.0, 2.0]
+    let mm = try { let _ = covariance(xs, short)?; true } catch { Error.LengthMismatch => false, _ => true }
+    assert !mm
+}

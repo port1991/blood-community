@@ -1,0 +1,65 @@
+/// fenwick: a Fenwick tree (binary indexed tree) of i64 values.
+/// Point updates and prefix sums in O(log n), so range sums are fast even while
+/// values keep changing. Useful for running totals, rankings and counting inversions.
+namespace fenwick
+
+/// A Fenwick tree over indices 0..n-1, all starting at 0.
+pub struct Tree {
+    priv n: u64
+    priv bit: Vec<i64>
+}
+
+/// Make a tree of `n` zeros.
+pub fn Tree.new(n: u64) -> Tree {
+    Tree { n, bit: Vec.filled(n + 1, 0) }
+}
+
+/// Make a tree holding the given values.
+pub fn Tree.from_values(values: [i64]) -> Tree {
+    let t = Tree.new(values.len())
+    for i in 0..values.len() { t.add(i, values[i]) }
+    t
+}
+
+/// Number of positions.
+pub fn Tree.len(t: Tree) -> u64 { t.n }
+
+/// Add `delta` to the value at `index`.
+pub fn Tree.add(mut t: Tree, index: u64, delta: i64) requires index < t.len() {
+    let i = index + 1
+    while i <= t.n {
+        t.bit[i] += delta
+        i += i & (0u64.wrapping_sub(i))
+    }
+}
+
+/// Set the value at `index` to `value`.
+pub fn Tree.set(mut t: Tree, index: u64, value: i64) requires index < t.len() {
+    let cur = t.get(index)
+    t.add(index, value - cur)
+}
+
+/// Sum of values at indices 0..count, that is the first `count` values.
+/// `prefix(0)` is 0 and `prefix(len)` is the total.
+pub fn Tree.prefix(t: Tree, count: u64) -> i64 requires count <= t.len() {
+    let sum: i64 = 0
+    let i = count
+    while i > 0 {
+        sum += t.bit[i]
+        i -= i & (0u64.wrapping_sub(i))
+    }
+    sum
+}
+
+/// Sum of values with `from <= index < to`.
+pub fn Tree.range_sum(t: Tree, from: u64, to: u64) -> i64 requires from <= to && to <= t.len() {
+    t.prefix(to) - t.prefix(from)
+}
+
+/// The value stored at `index`.
+pub fn Tree.get(t: Tree, index: u64) -> i64 requires index < t.len() {
+    t.range_sum(index, index + 1)
+}
+
+/// Sum of all values.
+pub fn Tree.total(t: Tree) -> i64 { t.prefix(t.n) }

@@ -1,0 +1,226 @@
+/// expr: evaluate arithmetic expressions written as text.
+///
+/// Supports numbers (including decimals), `+`, `-`, `*`, `/`, `%`, `^` (power, right-associative),
+/// unary minus, parentheses, named variables and the functions
+/// `sqrt`, `abs`, `sin`, `cos`, `tan`, `floor`, `ceil`, `round`, `min`, `max`, `pow`.
+/// Constants: `pi` and `e`.
+///
+/// Example: `eval_with("2 * x + 1", vars)`.
+namespace expr
+
+@derive(Copy, Eq)
+pub enum Error {
+    /// Unexpected character at this byte offset.
+    Unexpected { at: u64 }
+    /// The expression ended too early.
+    UnexpectedEnd
+    /// A closing parenthesis is missing.
+    MissingParen { at: u64 }
+    /// Unknown name at this byte offset.
+    UnknownName { at: u64 }
+    /// Division or remainder by zero.
+    DivisionByZero
+    /// Wrong number of arguments to a function.
+    BadArity { at: u64 }
+}
+
+
+@derive(Copy, std.Eq)
+priv enum TokKind { Num, Name, Op, LParen, RParen, Comma, End }
+
+@derive(Copy)
+priv struct Tok {
+    kind: TokKind
+    num: f64
+    start: u64
+    end: u64
+    op: u8
+}
+
+priv fn is_digit(c: u8) -> bool { c >= '0' && c <= '9' }
+priv fn is_alpha(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' }
+
+priv fn tokenize(s: str) -> Vec<Tok> fails { Error } {
+    let out: Vec<Tok> = []
+    let i: u64 = 0
+    while i < s.len() {
+        let c = s.byte(i)
+        if c == ' ' || c == '\t' || c == '\n' || c == '\r' {
+            i += 1
+        } else if is_digit(c) || (c == '.' && i + 1 < s.len() && is_digit(s.byte(i + 1))) {
+            let start = i
+            while i < s.len() && (is_digit(s.byte(i)) || s.byte(i) == '.') { i += 1 }
+            if i < s.len() && (s.byte(i) == 'e' || s.byte(i) == 'E') {
+                let save = i
+                i += 1
+                if i < s.len() && (s.byte(i) == '+' || s.byte(i) == '-') { i += 1 }
+                if i < s.len() && is_digit(s.byte(i)) {
+                    while i < s.len() && is_digit(s.byte(i)) { i += 1 }
+                } else {
+                    i = save
+                }
+            }
+            let text = s[start..i]
+            let n = std.num.parse_f64(text) catch { _ => fail Error.Unexpected { at: start } }
+            out.push(Tok { kind: .Num, num: n, start, end: i, op: 0 })
+        } else if is_alpha(c) {
+            let start = i
+            while i < s.len() && (is_alpha(s.byte(i)) || is_digit(s.byte(i))) { i += 1 }
+            out.push(Tok { kind: .Name, num: 0.0, start, end: i, op: 0 })
+        } else if c == '+' || c == '-' || c == '*' || c == '/' || c == '%' || c == '^' {
+            out.push(Tok { kind: .Op, num: 0.0, start: i, end: i + 1, op: c })
+            i += 1
+        } else if c == '(' {
+            out.push(Tok { kind: .LParen, num: 0.0, start: i, end: i + 1, op: c })
+            i += 1
+        } else if c == ')' {
+            out.push(Tok { kind: .RParen, num: 0.0, start: i, end: i + 1, op: c })
+            i += 1
+        } else if c == ',' {
+            out.push(Tok { kind: .Comma, num: 0.0, start: i, end: i + 1, op: c })
+            i += 1
+        } else {
+            fail Error.Unexpected { at: i }
+        }
+    }
+    out.push(Tok { kind: .End, num: 0.0, start: s.len(), end: s.len(), op: 0 })
+    out
+}
+
+priv struct Parser {
+    toks: Vec<Tok>
+    src: str
+    pos: u64
+    vars: Map<str, f64>
+}
+
+priv fn Parser.peek(p: Parser) -> Tok { p.toks[p.pos] }
+
+priv fn Parser.parse_expr(mut p: Parser) -> f64 fails { Error } {
+    p.parse_add()?
+}
+
+priv fn Parser.parse_add(mut p: Parser) -> f64 fails { Error } {
+    let left = p.parse_mul()?
+    while p.peek().kind == TokKind.Op && (p.peek().op == '+' || p.peek().op == '-') {
+        let op = p.peek().op
+        p.pos += 1
+        let right = p.parse_mul()?
+        if op == '+' { left += right } else { left -= right }
+    }
+    left
+}
+
+priv fn Parser.parse_mul(mut p: Parser) -> f64 fails { Error } {
+    let left = p.parse_unary()?
+    while p.peek().kind == TokKind.Op && (p.peek().op == '*' || p.peek().op == '/' || p.peek().op == '%') {
+        let op = p.peek().op
+        p.pos += 1
+        let right = p.parse_unary()?
+        if op == '*' {
+            left *= right
+        } else {
+            if right == 0.0 { fail Error.DivisionByZero }
+            if op == '/' { left /= right } else { left = left % right }
+        }
+    }
+    left
+}
+
+priv fn Parser.parse_unary(mut p: Parser) -> f64 fails { Error } {
+    let t = p.peek()
+    if t.kind == TokKind.Op && t.op == '-' {
+        p.pos += 1
+        return -p.parse_unary()?
+    }
+    if t.kind == TokKind.Op && t.op == '+' {
+        p.pos += 1
+        return p.parse_unary()?
+    }
+    p.parse_pow()?
+}
+
+priv fn Parser.parse_pow(mut p: Parser) -> f64 fails { Error } {
+    let base = p.parse_atom()?
+    if p.peek().kind == TokKind.Op && p.peek().op == '^' {
+        p.pos += 1
+        // Right-associative, and the exponent may carry a unary minus: 2^-2.
+        let exp = p.parse_unary()?
+        return std.f64.pow(base, exp)
+    }
+    base
+}
+
+priv fn Parser.parse_atom(mut p: Parser) -> f64 fails { Error } {
+    let t = p.peek()
+    if t.kind == TokKind.Num {
+        p.pos += 1
+        return t.num
+    }
+    if t.kind == TokKind.LParen {
+        p.pos += 1
+        let v = p.parse_expr()?
+        if p.peek().kind != TokKind.RParen { fail Error.MissingParen { at: t.start } }
+        p.pos += 1
+        return v
+    }
+    if t.kind == TokKind.Name {
+        p.pos += 1
+        let name = p.src[t.start..t.end]
+        if p.peek().kind == TokKind.LParen {
+            p.pos += 1
+            let args: Vec<f64> = []
+            if p.peek().kind != TokKind.RParen {
+                args.push(p.parse_expr()?)
+                while p.peek().kind == TokKind.Comma {
+                    p.pos += 1
+                    args.push(p.parse_expr()?)
+                }
+            }
+            if p.peek().kind != TokKind.RParen { fail Error.MissingParen { at: t.start } }
+            p.pos += 1
+            return call(name, args, t.start)?
+        }
+        if name == "pi" { return 3.141592653589793 }
+        if name == "e" { return 2.718281828459045 }
+        return p.vars.get(name) catch { _ => fail Error.UnknownName { at: t.start } }
+    }
+    if t.kind == TokKind.End { fail Error.UnexpectedEnd }
+    fail Error.Unexpected { at: t.start }
+}
+
+priv fn call(name: str, args: Vec<f64>, at: u64) -> f64 fails { Error } {
+    if name == "min" || name == "max" || name == "pow" {
+        if args.len() != 2 { fail Error.BadArity { at } }
+        if name == "min" { return std.num.min(args[0], args[1]) }
+        if name == "max" { return std.num.max(args[0], args[1]) }
+        return std.f64.pow(args[0], args[1])
+    }
+    if args.len() != 1 { fail Error.BadArity { at } }
+    let x = args[0]
+    if name == "sqrt" { return std.f64.sqrt(x) }
+    if name == "abs" { return std.f64.abs(x) }
+    if name == "sin" { return std.f64.sin(x) }
+    if name == "cos" { return std.f64.cos(x) }
+    if name == "tan" { return std.f64.tan(x) }
+    if name == "floor" { return std.f64.floor(x) }
+    if name == "ceil" { return std.f64.ceil(x) }
+    if name == "round" { return std.f64.round(x) }
+    fail Error.UnknownName { at }
+}
+
+/// Evaluate an expression with no variables.
+pub fn eval(source: str) -> f64 fails { Error } {
+    let vars: Map<str, f64> = Map.new()
+    eval_with(source, vars)?
+}
+
+/// Evaluate an expression, looking up names in `vars`.
+pub fn eval_with(source: str, vars: Map<str, f64>) -> f64 fails { Error } {
+    let toks = tokenize(source)?
+    let p = Parser { toks, src: source.clone(), pos: 0, vars: vars.clone() }
+    let v = p.parse_expr()?
+    let t = p.peek()
+    if t.kind != TokKind.End { fail Error.Unexpected { at: t.start } }
+    v
+}

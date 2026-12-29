@@ -1,0 +1,6 @@
+Package {
+    name: "demo"
+    version: "0.1.0"
+    entry: "demo.main"
+    deps: [Dep { name: "base62", source: .Path { path: "../../libs/base62" } }, Dep { name: "unionfind", source: .Path { path: "../../libs/unionfind" } }, Dep { name: "glob", source: .Path { path: "../../libs/glob" } }, Dep { name: "rle", source: .Path { path: "../../libs/rle" } }, Dep { name: "quadtree", source: .Path { path: "../../libs/quadtree" } }, Dep { name: "expr", source: .Path { path: "../../libs/expr" } }, Dep { name: "fenwick", source: .Path { path: "../../libs/fenwick" } }, Dep { name: "stats", source: .Path { path: "../../libs/stats" } }, Dep { name: "ansi", source: .Path { path: "../../libs/ansi" } }, Dep { name: "lru", source: .Path { path: "../../libs/lru" } }]
+}

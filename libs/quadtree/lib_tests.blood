@@ -1,0 +1,95 @@
+namespace quadtree
+
+priv fn ids(ps: Vec<Point>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for p in ps { out.push(p.id) }
+    out.sort()
+    out
+}
+
+priv fn same_ids(a: Vec<Point>, b: Vec<u64>) -> bool {
+    let x = ids(a)
+    if x.len() != b.len() { return false }
+    for i in 0..x.len() {
+        if x[i] != b[i] { return false }
+    }
+    true
+}
+
+test "insert and bounds" {
+    let t = Tree.new(Rect { x: 0.0, y: 0.0, w: 100.0, h: 100.0 }, 4, 8)
+    assert t.len() == 0
+    assert t.insert(Point { x: 10.0, y: 10.0, id: 1 })
+    assert t.insert(Point { x: 0.0, y: 0.0, id: 2 })
+    assert !t.insert(Point { x: 100.0, y: 50.0, id: 3 })
+    assert !t.insert(Point { x: -1.0, y: 5.0, id: 4 })
+    assert t.len() == 2
+    assert t.nearest(0.0, 0.0) == .Some(Point { x: 0.0, y: 0.0, id: 2 })
+}
+
+test "splits keep every point" {
+    let t = Tree.new(Rect { x: 0.0, y: 0.0, w: 64.0, h: 64.0 }, 2, 6)
+    let r = std.rand.seeded(9)
+    for i in 0..500 {
+        let x = r.unit() * 64.0
+        let y = r.unit() * 64.0
+        assert t.insert(Point { x, y, id: i })
+    }
+    assert t.len() == 500
+    assert t.all().len() == 500
+}
+
+test "rectangle and radius queries match brute force" {
+    let bounds = Rect { x: -50.0, y: -50.0, w: 100.0, h: 100.0 }
+    let t = Tree.new(bounds, 3, 7)
+    let pts: Vec<Point> = []
+    let r = std.rand.seeded(17)
+    for i in 0..400 {
+        let p = Point { x: r.unit() * 100.0 - 50.0, y: r.unit() * 100.0 - 50.0, id: i }
+        pts.push(p)
+        assert t.insert(p)
+    }
+    for _ in 0..60 {
+        let x = r.unit() * 120.0 - 60.0
+        let y = r.unit() * 120.0 - 60.0
+        let w = r.unit() * 40.0
+        let h = r.unit() * 40.0
+        let area = Rect { x, y, w, h }
+        let want: Vec<u64> = []
+        for p in pts {
+            if p.x >= area.x && p.x <= area.x + area.w && p.y >= area.y && p.y <= area.y + area.h { want.push(p.id) }
+        }
+        assert same_ids(t.query_rect(area), want)
+        let radius = r.unit() * 30.0
+        let want2: Vec<u64> = []
+        for p in pts {
+            let dx = p.x - x
+            let dy = p.y - y
+            if dx * dx + dy * dy <= radius * radius { want2.push(p.id) }
+        }
+        assert same_ids(t.query_radius(x, y, radius), want2)
+        let best: Option<Point> = .None
+        let best_d: f64 = 0.0
+        for p in pts {
+            let d = (p.x - x) * (p.x - x) + (p.y - y) * (p.y - y)
+            if best is .None || d < best_d || (d == best_d && (best is .Some(b) && p.id < b.id)) {
+                best = .Some(p)
+                best_d = d
+            }
+        }
+        assert t.nearest(x, y) == best
+    }
+}
+
+test "duplicate positions" {
+    let t = Tree.new(Rect { x: 0.0, y: 0.0, w: 10.0, h: 10.0 }, 1, 4)
+    for i in 0..20 { assert t.insert(Point { x: 5.0, y: 5.0, id: i }) }
+    assert t.len() == 20
+    assert t.query_radius(5.0, 5.0, 0.0).len() == 20
+    assert t.nearest(5.0, 5.0) == .Some(Point { x: 5.0, y: 5.0, id: 0 })
+}
+
+test "empty tree nearest" {
+    let t = Tree.new(Rect { x: 0.0, y: 0.0, w: 1.0, h: 1.0 }, 4, 4)
+    assert t.nearest(0.5, 0.5) == .None
+}

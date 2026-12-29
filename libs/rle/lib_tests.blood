@@ -1,0 +1,84 @@
+namespace rle
+
+priv fn same(a: [u8], b: [u8]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        if a[i] != b[i] { return false }
+    }
+    true
+}
+
+priv fn roundtrip(data: [u8]) -> bool {
+    let enc = encode(data)
+    let dec = decode(enc, 100000000) ?? []
+    same(dec, data)
+}
+
+test "empty and short inputs" {
+    assert encode([]).is_empty()
+    assert roundtrip([])
+    assert roundtrip([1])
+    assert roundtrip([1, 1])
+    assert roundtrip([1, 2, 3])
+}
+
+test "runs shrink" {
+    let data: Vec<u8> = Vec.filled(100, 7)
+    let enc = encode(data)
+    assert enc.len() == 2
+    assert enc[0] == 0x80 + 100 - 3
+    assert enc[1] == 7
+    assert roundtrip(data)
+    let big: Vec<u8> = Vec.filled(1000, 0)
+    let e2 = encode(big)
+    // 1000 = 7 * 130 + 90
+    assert e2.len() == 16
+    assert roundtrip(big)
+}
+
+test "mixed literals and runs" {
+    let data: Vec<u8> = [1, 2, 3, 9, 9, 9, 9, 4, 5, 6, 6, 8, 8, 8]
+    assert roundtrip(data)
+    let enc = encode(data)
+    assert enc.len() < data.len() + 2
+}
+
+test "long literal block splits at 128" {
+    let data: Vec<u8> = []
+    for i in 0..300 { data.push((i % 251).to_u8()) }
+    let enc = encode(data)
+    assert enc[0] == 127
+    assert roundtrip(data)
+}
+
+test "random data round trips" {
+    let r = std.rand.seeded(21)
+    for _ in 0..300 {
+        let len = r.below(400)
+        let data: Vec<u8> = []
+        let cur: u8 = 0
+        for _ in 0..len {
+            if r.below(3) == 0 { cur = (r.next() % 4).to_u8() }
+            data.push(cur)
+        }
+        assert roundtrip(data)
+    }
+}
+
+test "decode errors" {
+    let t = try { let d1: Vec<u8> = [0x81]
+        let _ = decode(d1, 100)?; 0 } catch { Error.Truncated { at } => at + 1, _ => 99 }
+    assert t == 1
+    let t2 = try { let d2: Vec<u8> = [3, 1, 2]
+        let _ = decode(d2, 100)?; 0 } catch { Error.Truncated { at } => at + 1, _ => 99 }
+    assert t2 == 1
+    let big = try { let d3: Vec<u8> = [0xFF, 1]
+        let _ = decode(d3, 10)?; 0 } catch { Error.TooLarge { limit } => limit, _ => 99 }
+    assert big == 10
+    let lit = try { let d4: Vec<u8> = [4, 1, 2, 3, 4, 5]
+        let _ = decode(d4, 3)?; 0 } catch { Error.TooLarge { limit } => limit, _ => 99 }
+    assert lit == 3
+    let d5: Vec<u8> = [0x80, 5]
+    let ok = decode(d5, 3)?
+    assert ok.len() == 3 && ok[2] == 5
+}
